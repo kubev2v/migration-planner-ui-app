@@ -230,10 +230,10 @@ export class AssessmentsStore
     id: string,
     initOverrides?: RequestInit | InitOverrideFunction,
   ): Promise<AssessmentModel> {
+    // May be absent from local list (e.g. mid multi-file RVTools create before
+    // the list poller has loaded the newly created assessment). Still delete
+    // on the server so Cancel can clean up leaked assessments.
     const deletedAssessment = this.assessments.find((a) => a.id === id);
-    if (!deletedAssessment) {
-      throw new Error(`Assessment ${id} not found in local state`);
-    }
 
     try {
       // Call the API - the backend's delete endpoint returns a malformed response
@@ -282,7 +282,16 @@ export class AssessmentsStore
       console.error("Background refresh after delete failed:", err);
     });
 
-    return deletedAssessment;
+    return (
+      deletedAssessment ??
+      createAssessmentModel({
+        id,
+        name: "",
+        sourceType: "inventory",
+        createdAt: new Date(0),
+        snapshots: [],
+      })
+    );
   }
 
   async share(

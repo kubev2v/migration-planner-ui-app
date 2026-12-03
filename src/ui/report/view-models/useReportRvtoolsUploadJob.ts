@@ -226,10 +226,18 @@ export const useReportRvtoolsUploadJob = ({
 
   const cancelRVToolsJob = useCallback(async (): Promise<void> => {
     jobsStore.stopPolling();
-    const latestJob = await jobsStore.cancelRVToolsJob();
-    if (latestJob?.status === JobStatus.Completed && latestJob.assessmentId) {
+    const { latestJob, createdAssessmentId } =
+      await jobsStore.cancelRVToolsJob();
+    // Append flow never sets createdAssessmentId; keep completed-job fallback
+    // for parity with the assessment create canceller.
+    const assessmentIdToRemove =
+      createdAssessmentId ??
+      (latestJob?.status === JobStatus.Completed
+        ? latestJob.assessmentId
+        : undefined);
+    if (assessmentIdToRemove) {
       try {
-        await assessmentsStore.remove(latestJob.assessmentId);
+        await assessmentsStore.remove(assessmentIdToRemove);
       } catch (err) {
         console.error("Failed to delete assessment after job cancel:", err);
       }

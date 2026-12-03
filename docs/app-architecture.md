@@ -261,11 +261,17 @@ export const useAssessmentPageViewModel = (): AssessmentPageViewModel => {
     /* watch jobState transitions */
   }, [jobState]);
 
-  // Cancel: orchestrate across stores
+  // Cancel: orchestrate across stores (delete create-flow assessment if any)
   const cancelRVToolsJob = useCallback(async () => {
-    const latestJob = await jobsStore.cancelRVToolsJob();
-    if (latestJob?.status === JobStatus.Completed && latestJob.assessmentId) {
-      await assessmentsStore.remove(latestJob.assessmentId);
+    const { latestJob, createdAssessmentId } =
+      await jobsStore.cancelRVToolsJob();
+    const assessmentIdToRemove =
+      createdAssessmentId ??
+      (latestJob?.status === JobStatus.Completed
+        ? latestJob.assessmentId
+        : undefined);
+    if (assessmentIdToRemove) {
+      await assessmentsStore.remove(assessmentIdToRemove);
     }
   }, [jobsStore, assessmentsStore]);
 

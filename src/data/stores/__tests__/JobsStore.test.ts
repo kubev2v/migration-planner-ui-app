@@ -334,7 +334,7 @@ describe("JobsStore", () => {
     const result = await store.cancelRVToolsJob();
 
     expect(api.cancelJob).toHaveBeenCalledWith({ id: 1 });
-    expect(result).toEqual(runningJob);
+    expect(result.latestJob).toEqual(runningJob);
     expect(store.getSnapshot().currentJob).toBeNull();
   });
 
@@ -352,13 +352,66 @@ describe("JobsStore", () => {
     const result = await store.cancelRVToolsJob();
 
     expect(api.cancelJob).not.toHaveBeenCalled();
-    expect(result).toEqual(completedJob);
+    expect(result.latestJob).toEqual(completedJob);
+    // Assessment id was not known before cancel (first file still Parsing);
+    // VM falls back to latestJob.assessmentId when status is Completed.
+    expect(result.createdAssessmentId).toBeUndefined();
     expect(store.getSnapshot().currentJob).toBeNull();
   });
 
-  it("returns null when there is no current job", async () => {
+  it("returns null latestJob when there is no current job", async () => {
     const result = await store.cancelRVToolsJob();
-    expect(result).toBeNull();
+    expect(result).toEqual({ latestJob: null });
+  });
+
+  it("surfaces createdAssessmentId when cancelling mid multi-file create upload", async () => {
+    const fileA = new File([], "a.xlsx");
+    const fileB = new File([], "b.xlsx");
+    const createJob = makeJob({ id: 1, status: JobStatus.Parsing });
+    const uploadJob = makeJob({ id: 2, status: JobStatus.Parsing });
+
+    mockCreateJobSuccess(api, createJob);
+    vi.mocked(api.uploadRvtoolsToAssessment).mockResolvedValueOnce(uploadJob);
+
+    await store.createRVToolsJob("multi", [fileA, fileB]);
+    store.startPolling(1000);
+
+    vi.mocked(api.getJob).mockResolvedValueOnce(
+      makeJob({
+        id: 1,
+        status: JobStatus.Completed,
+        assessmentId: "assessment-1",
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(store.getSnapshot().currentJob?.id).toBe(2);
+
+    vi.mocked(api.getJob).mockResolvedValue(uploadJob);
+    vi.mocked(api.cancelJob).mockResolvedValue(undefined as unknown as Job);
+
+    const result = await store.cancelRVToolsJob();
+
+    expect(result.latestJob).toEqual(uploadJob);
+    expect(result.createdAssessmentId).toBe("assessment-1");
+
+    store.stopPolling();
+  });
+
+  it("does NOT surface createdAssessmentId when cancelling an append upload", async () => {
+    const file = new File([], "vc.xlsx");
+    const uploadJob = makeJob({ id: 2, status: JobStatus.Parsing });
+    vi.mocked(api.uploadRvtoolsToAssessment).mockResolvedValueOnce(uploadJob);
+
+    await store.appendRvtoolsToAssessment("assessment-existing", [file]);
+
+    vi.mocked(api.getJob).mockResolvedValue(uploadJob);
+    vi.mocked(api.cancelJob).mockResolvedValue(undefined as unknown as Job);
+
+    const result = await store.cancelRVToolsJob();
+
+    expect(result.latestJob).toEqual(uploadJob);
+    expect(result.createdAssessmentId).toBeUndefined();
   });
 
   it("resets store state immediately (before the server getJob/cancelJob round-trips)", async () => {

@@ -1,7 +1,7 @@
 import type { Job } from "@openshift-migration-advisor/planner-sdk";
 
 import type { ExternalStore } from "../../../lib/mvvm/ExternalStore";
-import type { JobsStoreState } from "../JobsStore";
+import type { CancelRVToolsJobResult, JobsStoreState } from "../JobsStore";
 
 export interface IJobsStore extends ExternalStore<JobsStoreState> {
   /**
@@ -15,7 +15,11 @@ export interface IJobsStore extends ExternalStore<JobsStoreState> {
     assessmentId: string,
     files: File[],
   ): Promise<Job | undefined>;
-  cancelRVToolsJob(): Promise<Job | null>;
+  /**
+   * Cancel the in-flight RVTools upload. For create flow, `createdAssessmentId`
+   * is the assessment already created by an earlier file (caller should delete it).
+   */
+  cancelRVToolsJob(): Promise<CancelRVToolsJobResult>;
   clearCreateError(): void;
   clearRvtoolsUploadResults(): void;
   removeRvtoolsUploadResult(fileName: string, fileSize: number): void;

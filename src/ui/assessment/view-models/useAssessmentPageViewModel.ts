@@ -337,13 +337,19 @@ export const useAssessmentPageViewModel = (): AssessmentPageViewModel => {
 
   const cancelRVToolsJob = useCallback(async (): Promise<void> => {
     jobsStore.stopPolling();
-    const latestJob = await jobsStore.cancelRVToolsJob();
+    const { latestJob, createdAssessmentId } =
+      await jobsStore.cancelRVToolsJob();
 
-    // If the job had already completed before we could cancel, remove the
-    // assessment that was created as a side-effect of the job.
-    if (latestJob?.status === JobStatus.Completed && latestJob.assessmentId) {
+    // Prefer the create-flow assessment id surfaced by the store (multi-file
+    // mid-upload). Fall back to a job that completed before cancel landed.
+    const assessmentIdToRemove =
+      createdAssessmentId ??
+      (latestJob?.status === JobStatus.Completed
+        ? latestJob.assessmentId
+        : undefined);
+    if (assessmentIdToRemove) {
       try {
-        await assessmentsStore.remove(latestJob.assessmentId);
+        await assessmentsStore.remove(assessmentIdToRemove);
       } catch (err) {
         console.error("Failed to delete assessment after job cancel:", err);
       }

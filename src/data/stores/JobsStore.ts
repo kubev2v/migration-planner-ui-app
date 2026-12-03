@@ -43,6 +43,11 @@ export type JobsStoreState = {
 
 type RvtoolsUploadFlow = "create" | "append";
 
+export type CancelRVToolsJobResult = {
+  latestJob: Job | null;
+  createdAssessmentId?: string;
+};
+
 export class JobsStore
   extends PollableStoreBase<JobsStoreState>
   implements IJobsStore
@@ -488,9 +493,9 @@ export class JobsStore
     }
   }
 
-  async cancelRVToolsJob(): Promise<Job | null> {
+  async cancelRVToolsJob(): Promise<CancelRVToolsJobResult> {
     if (this.cancelInProgress) {
-      return null;
+      return { latestJob: null };
     }
     this.cancelInProgress = true;
 
@@ -500,6 +505,12 @@ export class JobsStore
     }
 
     const currentJob = this.state.currentJob;
+    // Capture before clearRvtoolsUploadQueue() wipes these. Only the create
+    // flow's assessment should be deleted on cancel — append targets pre-exist.
+    const createdAssessmentId =
+      this.rvtoolsFlow === "create"
+        ? (this.rvtoolsAssessmentId ?? this.state.rvtoolsPartialAssessmentId)
+        : undefined;
 
     this.clearRvtoolsUploadQueue();
     this.reset();
@@ -523,7 +534,7 @@ export class JobsStore
     }
 
     this.cancelInProgress = false;
-    return latestJob;
+    return { latestJob, createdAssessmentId };
   }
 
   clearCreateError(): void {

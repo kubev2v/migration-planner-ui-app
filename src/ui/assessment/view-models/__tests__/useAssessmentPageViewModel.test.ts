@@ -137,7 +137,7 @@ describe("useAssessmentPageViewModel", () => {
     mockJobsStore = {
       createRVToolsJob: vi.fn().mockResolvedValue(makeJob()),
       appendRvtoolsToAssessment: vi.fn().mockResolvedValue(makeJob()),
-      cancelRVToolsJob: vi.fn().mockResolvedValue(null),
+      cancelRVToolsJob: vi.fn().mockResolvedValue({ latestJob: null }),
       clearCreateError: vi.fn(),
       clearRvtoolsUploadResults: vi.fn(),
       removeRvtoolsUploadResult: vi.fn(),
@@ -260,7 +260,7 @@ describe("useAssessmentPageViewModel", () => {
   // -- cancelRVToolsJob -----------------------------------------------------
 
   it("stops polling and delegates cancelRVToolsJob to the JobsStore", async () => {
-    mockJobsStore.cancelRVToolsJob.mockResolvedValue(null);
+    mockJobsStore.cancelRVToolsJob.mockResolvedValue({ latestJob: null });
     const { result } = renderHook(() => useAssessmentPageViewModel());
 
     await act(async () => {
@@ -276,7 +276,25 @@ describe("useAssessmentPageViewModel", () => {
       status: JobStatus.Completed,
       assessmentId: "a-1",
     });
-    mockJobsStore.cancelRVToolsJob.mockResolvedValue(completedJob);
+    mockJobsStore.cancelRVToolsJob.mockResolvedValue({
+      latestJob: completedJob,
+    });
+
+    const { result } = renderHook(() => useAssessmentPageViewModel());
+
+    await act(async () => {
+      await result.current.cancelRVToolsJob();
+    });
+
+    expect(mockAssessmentsStore.remove).toHaveBeenCalledWith("a-1");
+  });
+
+  it("deletes assessment when store surfaces createdAssessmentId mid multi-file create", async () => {
+    const inFlightJob = makeJob({ status: JobStatus.Parsing });
+    mockJobsStore.cancelRVToolsJob.mockResolvedValue({
+      latestJob: inFlightJob,
+      createdAssessmentId: "a-1",
+    });
 
     const { result } = renderHook(() => useAssessmentPageViewModel());
 
@@ -289,7 +307,9 @@ describe("useAssessmentPageViewModel", () => {
 
   it("does NOT delete assessment when cancelling a failed job", async () => {
     const failedJob = makeJob({ status: JobStatus.Failed });
-    mockJobsStore.cancelRVToolsJob.mockResolvedValue(failedJob);
+    mockJobsStore.cancelRVToolsJob.mockResolvedValue({
+      latestJob: failedJob,
+    });
 
     const { result } = renderHook(() => useAssessmentPageViewModel());
 

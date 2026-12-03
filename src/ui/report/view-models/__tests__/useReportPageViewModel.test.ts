@@ -108,7 +108,7 @@ const mockJobsStore = {
   subscribe: vi.fn(() => () => {}),
   getSnapshot: vi.fn(() => idleJobState),
   createRVToolsJob: vi.fn().mockResolvedValue(undefined),
-  cancelRVToolsJob: vi.fn().mockResolvedValue(null),
+  cancelRVToolsJob: vi.fn().mockResolvedValue({ latestJob: null }),
   reset: vi.fn(),
   startPolling: vi.fn(),
   stopPolling: vi.fn(),

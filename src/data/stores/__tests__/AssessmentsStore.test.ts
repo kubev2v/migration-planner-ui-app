@@ -355,6 +355,24 @@ describe("AssessmentsStore", () => {
     expect(store.getSnapshot()[0].id).toBe("a-2");
   });
 
+  it("remove() deletes via API when assessment is not yet in local list", async () => {
+    // Mid multi-file RVTools create: assessment exists on the server but the
+    // list poller has not loaded it into AssessmentsStore yet.
+    vi.mocked(api.deleteAssessment).mockResolvedValue(
+      makeAssessment({ id: "a-new" }),
+    );
+    vi.mocked(api.listAssessments).mockResolvedValue([]);
+
+    const result = await store.remove("a-new");
+
+    expect(api.deleteAssessment).toHaveBeenCalledWith(
+      { id: "a-new" },
+      undefined,
+    );
+    expect(result.id).toBe("a-new");
+    expect(store.getSnapshot()).toEqual([]);
+  });
+
   it("remove() suppresses ResponseError with status 200 (parsing error after successful deletion)", async () => {
     const items = [
       makeAssessment({ id: "a-1" }),
