@@ -5,6 +5,7 @@ import {
 import {
   Alert,
   AlertActionCloseButton,
+  AlertGroup,
   Bullseye,
   Button,
   Content,
@@ -95,6 +96,23 @@ const ReportPage2: React.FC = () => {
 
   return (
     <ChartExportProvider>
+      {rvtoolsVm.successMessage ? (
+        <AlertGroup
+          isToast
+          isLiveRegion
+          aria-label="RVTools file upload notifications"
+        >
+          <Alert
+            variant="success"
+            title={rvtoolsVm.successMessage}
+            timeout={6000}
+            onTimeout={rvtoolsVm.dismissSuccess}
+            actionClose={
+              <AlertActionCloseButton onClose={rvtoolsVm.dismissSuccess} />
+            }
+          />
+        </AlertGroup>
+      ) : null}
       <AppPage
         breadcrumbs={[
           {
