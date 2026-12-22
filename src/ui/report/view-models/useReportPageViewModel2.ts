@@ -3,8 +3,10 @@ import type {
   AssessmentSubsetInventory,
   AssessmentV2,
   AssessmentVCenterV2,
+  InventoryData,
   InventoryV2,
 } from "@openshift-migration-advisor/planner-sdk";
+import type { PdfTextPage } from "@openshift-migration-advisor/shared-components";
 import {
   useCallback,
   useEffect,
@@ -18,12 +20,29 @@ import { useAsyncFn } from "react-use";
 import { Symbols } from "../../../config/Dependencies";
 import type { IAssessmentsStore } from "../../../data/stores/interfaces/IAssessmentsStore";
 import { parseApiError } from "../../../lib/common/ErrorParser";
+import {
+  buildClusterInventoryMapForOptions,
+  clusterIdsFromVcenterV2,
+  mergeClusterIds,
+  resolveGroupsInventoryForVcenter,
+} from "../helpers/assessmentV2Inventory";
+import {
+  buildClusterSizingPdfPages,
+  type SizingPdfData,
+  type SizingPdfExportScope,
+  sizingPdfStorageKey,
+} from "../helpers/clusterSizingPdfExport";
+import { getClusterOptions } from "../helpers/clusterViewModel";
 import { getMissingMetrics } from "../helpers/GetMissingMetrics";
+import { reportInventorySourceFromV2 } from "../helpers/groupInventoryFilter";
+import { buildReportRecommendationToolOptions } from "../helpers/reportRecommendationToolOptions";
 import type { ReportScopeCounts } from "../helpers/reportScopeSummary";
+import { sizingWorkloadStamp } from "../helpers/sizingWorkloadStamp";
 import {
   type ReportContentTab,
   reportTabFromSearch,
 } from "../views/migration-recommendations/types";
+import type { UseClusterSizingWizardOptions } from "./RecommendationToolOptions";
 
 export type Option = { id: string; label: string };
 
@@ -45,6 +64,12 @@ interface LoadedCluster {
   vcenterId: string;
   clusterId: string;
   inventory: InventoryV2;
+}
+
+interface ClusterInventoriesForSort {
+  assessmentId: string;
+  vcenterId: string;
+  loaded: Record<string, InventoryData>;
 }
 
 interface FilterSelection {
@@ -81,6 +106,11 @@ export interface ReportPageViewModel2 {
     onSelectClusterOption: (selectedClusterId: string) => void;
     filteredReportCounts: ReportScopeCounts;
   };
+  pdfExtraPages: PdfTextPage[];
+  recommendationToolOptions: UseClusterSizingWizardOptions | undefined;
+  sizingPdfExportScope: SizingPdfExportScope | undefined;
+  onSizingCalculated: (data: SizingPdfData) => void;
+  invalidateSavedSizing: () => void;
 }
 
 const DEFAULT_GROUP_OPTION: Option = { id: "all", label: "All groups" };
@@ -108,8 +138,23 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
   // INVENTORIES
   const [loadedVCenter, setLoadedVCenter] = useState<LoadedVCenter>();
   const [loadedCluster, setLoadedCluster] = useState<LoadedCluster>();
+  const [clusterInventoriesForSort, setClusterInventoriesForSort] = useState<
+    ClusterInventoriesForSort | undefined
+  >();
 
   const [error, setError] = useState<Error>();
+  const [savedSizingDataMap, setSavedSizingDataMap] = useState<
+    Record<string, SizingPdfData>
+  >({});
+
+  const invalidateSavedSizing = useCallback((): void => {
+    setSavedSizingDataMap({});
+  }, []);
+
+  const onSizingCalculated = useCallback((data: SizingPdfData): void => {
+    const storageKey = sizingPdfStorageKey(data.clusterId, data.exportScope);
+    setSavedSizingDataMap((prev) => ({ ...prev, [storageKey]: data }));
+  }, []);
 
   // TABS
   const [searchParams, setSearchParams] = useSearchParams();
@@ -136,6 +181,7 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
   if (selection.assessmentId !== id) {
     setSelection(defaultSelection(id));
     setError(undefined);
+    setSavedSizingDataMap({});
   }
   const activeSelection =
     selection.assessmentId === id ? selection : defaultSelection(id);
@@ -205,6 +251,7 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
       });
       setLoadedVCenter(undefined);
       setLoadedCluster(undefined);
+      setClusterInventoriesForSort(undefined);
       setError(undefined);
     },
     [activeSelection.groupId, groupOptions, id],
@@ -249,6 +296,7 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
       });
       setLoadedVCenter(undefined);
       setLoadedCluster(undefined);
+      setClusterInventoriesForSort(undefined);
       setError(undefined);
     },
     [activeSelection.vcenterId, id, vCenterOptions],
@@ -298,13 +346,119 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
   const clusterApiVCenterId = activeVCenter?.data.id;
   const clusters = activeVCenter?.clusters ?? EMPTY_CLUSTERS;
 
-  const clusterOptions = useMemo(
-    () => [
-      DEFAULT_CLUSTER_OPTION,
-      ...clusters.map((cluster) => ({ id: cluster.id, label: cluster.id })),
-    ],
-    [clusters],
+  const scopedSubsetInventory = useMemo(
+    () =>
+      resolveGroupsInventoryForVcenter(
+        groupsInventories,
+        selectedVCenterId,
+        activeSelection.groupId,
+      ),
+    [activeSelection.groupId, groupsInventories, selectedVCenterId],
   );
+
+  useEffect(() => {
+    if (!assessmentId || !selectedVCenterId || !activeVCenter) {
+      return;
+    }
+
+    const clusterIds = mergeClusterIds(clusterIdsFromVcenterV2(activeVCenter));
+    if (clusterIds.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    const abortController = new AbortController();
+    const vcenterIds = [
+      ...new Set(
+        [clusterApiVCenterId, selectedVCenterId].filter(
+          (vcenterId): vcenterId is string => Boolean(vcenterId),
+        ),
+      ),
+    ];
+
+    const loadClusterInventories = async (): Promise<void> => {
+      const loaded: Record<string, InventoryData> = {};
+
+      await Promise.all(
+        clusterIds.map(async (clusterId) => {
+          for (const vcenterId of vcenterIds) {
+            if (cancelled || abortController.signal.aborted) {
+              return;
+            }
+            try {
+              loaded[clusterId] = await assessmentsStore.getVcenterCluster(
+                assessmentId,
+                vcenterId,
+                clusterId,
+                { signal: abortController.signal },
+              );
+              return;
+            } catch {
+              if (abortController.signal.aborted) {
+                return;
+              }
+              // try the next vCenter id alias
+            }
+          }
+        }),
+      );
+
+      if (!cancelled && !abortController.signal.aborted) {
+        setClusterInventoriesForSort({
+          assessmentId,
+          vcenterId: selectedVCenterId,
+          loaded,
+        });
+      }
+    };
+
+    void loadClusterInventories();
+
+    return () => {
+      cancelled = true;
+      abortController.abort();
+    };
+  }, [
+    activeVCenter,
+    assessmentId,
+    assessmentsStore,
+    clusterApiVCenterId,
+    selectedVCenterId,
+  ]);
+
+  const clusterOptions = useMemo(() => {
+    if (!activeVCenter) {
+      return [DEFAULT_CLUSTER_OPTION];
+    }
+    const loadedClustersForSort =
+      assessmentId &&
+      selectedVCenterId &&
+      clusterInventoriesForSort?.assessmentId === assessmentId &&
+      clusterInventoriesForSort.vcenterId === selectedVCenterId
+        ? clusterInventoriesForSort.loaded
+        : {};
+    const clusterIds = mergeClusterIds(clusterIdsFromVcenterV2(activeVCenter));
+    const vcenterInventory = reportInventorySourceFromV2(activeVCenter.data);
+    const assessmentInventory = assessment?.data
+      ? reportInventorySourceFromV2(assessment.data)
+      : undefined;
+    const clustersForOptions = buildClusterInventoryMapForOptions({
+      clusterIds,
+      loaded: loadedClustersForSort,
+      vcenterInventory,
+      subsetInventory: scopedSubsetInventory,
+      assessmentInventory,
+      infra: activeVCenter.data.data.infra,
+    });
+    return getClusterOptions(clustersForOptions);
+  }, [
+    activeVCenter,
+    assessment,
+    assessmentId,
+    clusterInventoriesForSort,
+    scopedSubsetInventory,
+    selectedVCenterId,
+  ]);
 
   const selectedClusterOption =
     clusterOptions.find((option) => option.id === activeSelection.clusterId) ??
@@ -516,6 +670,64 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
     [reportDisplay],
   );
 
+  const sizingPdfExportScope = useMemo((): SizingPdfExportScope | undefined => {
+    if (!reportDisplay || reportDisplay.scope === "cluster") {
+      return undefined;
+    }
+    return {
+      reportScope: reportDisplay.scope,
+      groupId: activeSelection.groupId,
+      vcenterId: activeSelection.vcenterId,
+    };
+  }, [activeSelection.groupId, activeSelection.vcenterId, reportDisplay]);
+
+  const recommendationToolOptions = useMemo(
+    () =>
+      buildReportRecommendationToolOptions(
+        assessment?.sourceType,
+        reportDisplay,
+      ),
+    [assessment?.sourceType, reportDisplay],
+  );
+
+  const clusterWorkloadStamp = useMemo(
+    () =>
+      reportDisplay?.scope === "cluster"
+        ? sizingWorkloadStamp(reportDisplay.inventory)
+        : undefined,
+    [reportDisplay],
+  );
+
+  const pdfExtraPages = useMemo((): PdfTextPage[] => {
+    const scopedClusterIds = new Set(
+      clusterOptions
+        .filter((option) => option.id !== DEFAULT_CLUSTER_OPTION.id)
+        .map((option) => option.id),
+    );
+    const isAllClustersView =
+      reportDisplay?.scope !== "cluster" ||
+      activeSelection.clusterId === DEFAULT_CLUSTER_OPTION.id;
+    const selectedClusterKey =
+      reportDisplay?.scope === "cluster"
+        ? reportDisplay.inventory.id
+        : activeSelection.clusterId;
+    return buildClusterSizingPdfPages(
+      savedSizingDataMap,
+      isAllClustersView,
+      scopedClusterIds,
+      selectedClusterKey,
+      sizingPdfExportScope,
+      clusterWorkloadStamp,
+    );
+  }, [
+    activeSelection.clusterId,
+    clusterOptions,
+    clusterWorkloadStamp,
+    reportDisplay,
+    savedSizingDataMap,
+    sizingPdfExportScope,
+  ]);
+
   return {
     isInitialLoading: fetchAssessmentState.loading,
     isDisplayLoading,
@@ -543,5 +755,10 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
       clusterOptions,
       onSelectClusterOption,
     },
+    pdfExtraPages,
+    recommendationToolOptions,
+    sizingPdfExportScope,
+    onSizingCalculated,
+    invalidateSavedSizing,
   };
 };

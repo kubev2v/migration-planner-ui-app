@@ -1,4 +1,7 @@
-import type { InventoryV2 } from "@openshift-migration-advisor/planner-sdk";
+import type {
+  InventoryData,
+  InventoryV2,
+} from "@openshift-migration-advisor/planner-sdk";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +9,20 @@ import {
   makeAssessmentV2,
   makeInventoryV2,
 } from "../../../../test-utils/assessmentApiFixtures";
+import type { SizingPdfData } from "../../helpers/clusterSizingPdfExport";
+import { mockClusterRequirementsResponse } from "../../views/cluster-sizer/__tests__/mocks/ClusterRequirementsResponse.mock";
+import { EXAMPLE_FORM_VALUES } from "../../views/example-data/clusterSizingFixture";
 import { useReportPageViewModel2 } from "../useReportPageViewModel2";
+
+const createSizingPdfData = (
+  clusterId: string,
+  clusterName: string,
+): SizingPdfData => ({
+  clusterId,
+  clusterName,
+  formValues: EXAMPLE_FORM_VALUES,
+  result: mockClusterRequirementsResponse,
+});
 
 const {
   mockAssessmentsStore,
@@ -22,6 +38,7 @@ const {
       getDetailsSnapshot: vi.fn(() => assessmentDetails.current),
       get: vi.fn().mockResolvedValue(undefined),
       getVcenter: vi.fn(),
+      getVcenterCluster: vi.fn(),
       getVcenterClusterAsInventoryV2: vi.fn(),
     },
     mockAssessmentDetails: assessmentDetails,
@@ -45,7 +62,20 @@ describe("useReportPageViewModel2", () => {
     mockAssessmentDetails.current = new Map();
     mockRouteId.current = "assessment-1";
     mockAssessmentsStore.getVcenter.mockReset();
+    mockAssessmentsStore.getVcenterCluster.mockReset();
     mockAssessmentsStore.getVcenterClusterAsInventoryV2.mockReset();
+    mockAssessmentsStore.getVcenterCluster.mockImplementation(
+      (_assessmentId: string, _vcenterId: string, clusterId: string) => {
+        const totals: Record<string, number> = {
+          "cluster-alpha": 10,
+          "cluster-mid": 285,
+          "cluster-zulu": 288,
+        };
+        return Promise.resolve({
+          vms: { total: totals[clusterId] ?? 1 },
+        } as unknown as InventoryData);
+      },
+    );
   });
 
   it("loads the assessment when mounted", () => {
@@ -146,6 +176,43 @@ describe("useReportPageViewModel2", () => {
       clusterCount: 1,
     });
     expect(mockAssessmentsStore.getVcenter).not.toHaveBeenCalled();
+  });
+
+  it("sorts cluster options by VM count descending", async () => {
+    const embeddedClusters = {
+      "cluster-alpha": { vms: { total: 10 } },
+      "cluster-zulu": { vms: { total: 288 } },
+      "cluster-mid": { vms: { total: 285 } },
+    };
+    const vcenterInventory = makeInventoryV2({
+      id: "vc-1",
+      data: {
+        infra: { totalHosts: 1, networks: [], datastores: [] },
+        vms: { total: 583 },
+        clusters: embeddedClusters,
+      } as unknown as InventoryData,
+    });
+    mockAssessmentDetails.current = new Map([
+      ["assessment-1", makeAssessmentV2({ id: "assessment-1" })],
+    ]);
+    mockAssessmentsStore.getVcenter.mockResolvedValue({
+      data: vcenterInventory,
+      clusters: [
+        { id: "cluster-alpha" },
+        { id: "cluster-mid" },
+        { id: "cluster-zulu" },
+      ],
+    });
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+    act(() => result.current.filters.onSelectVCenterOption("vc-1"));
+
+    await waitFor(() => {
+      expect(
+        result.current.filters.clusterOptions.map((option) => option.id),
+      ).toEqual(["all", "cluster-zulu", "cluster-mid", "cluster-alpha"]);
+    });
+    expect(mockAssessmentsStore.getVcenterCluster).toHaveBeenCalled();
   });
 
   it("loads and displays the selected vCenter inventory", async () => {
@@ -345,5 +412,72 @@ describe("useReportPageViewModel2", () => {
     rerender();
     expect(result.current.reportDisplay?.inventory).toBe(first.data);
     expect(result.current.filters.selectedVCenterOption.id).toBe("all");
+  });
+
+  it("includes cluster sizing recommendations in pdfExtraPages after calculation", async () => {
+    const clusterInventory = makeInventoryV2({ id: "cluster-1" });
+    mockAssessmentDetails.current = new Map([
+      ["assessment-1", makeAssessmentV2({ id: "assessment-1" })],
+    ]);
+    mockAssessmentsStore.getVcenter.mockResolvedValue({
+      data: makeInventoryV2({ id: "vc-1" }),
+      clusters: [{ id: "cluster-1" }],
+    });
+    mockAssessmentsStore.getVcenterClusterAsInventoryV2.mockResolvedValue(
+      clusterInventory,
+    );
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+    act(() => result.current.filters.onSelectVCenterOption("vc-1"));
+    await waitFor(() => {
+      expect(result.current.filters.clusterOptions).toHaveLength(2);
+    });
+    act(() => result.current.filters.onSelectClusterOption("cluster-1"));
+    await waitFor(() => {
+      expect(result.current.reportDisplay?.scope).toBe("cluster");
+    });
+
+    expect(result.current.pdfExtraPages).toEqual([]);
+
+    act(() => {
+      result.current.onSizingCalculated(
+        createSizingPdfData("cluster-1", "cluster-1"),
+      );
+    });
+
+    expect(result.current.pdfExtraPages).toHaveLength(1);
+    expect(result.current.pdfExtraPages[0].title).toContain("cluster-1");
+  });
+
+  it("includes aggregate sizing in pdfExtraPages at vCenter scope", async () => {
+    mockAssessmentDetails.current = new Map([
+      ["assessment-1", makeAssessmentV2({ id: "assessment-1" })],
+    ]);
+    mockAssessmentsStore.getVcenter.mockResolvedValue({
+      data: makeInventoryV2({ id: "vc-1" }),
+      clusters: [{ id: "cluster-1" }],
+    });
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+    act(() => result.current.filters.onSelectVCenterOption("vc-1"));
+    await waitFor(() => {
+      expect(result.current.reportDisplay?.scope).toBe("vcenter");
+    });
+
+    act(() => {
+      result.current.onSizingCalculated({
+        ...createSizingPdfData("all", "All vSphere clusters"),
+        exportScope: {
+          reportScope: "vcenter",
+          groupId: "all",
+          vcenterId: "vc-1",
+        },
+      });
+    });
+
+    expect(result.current.pdfExtraPages).toHaveLength(1);
+    expect(result.current.pdfExtraPages[0].title).toContain(
+      "All vSphere clusters",
+    );
   });
 });
