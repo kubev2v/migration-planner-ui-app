@@ -3,10 +3,14 @@ import type {
   AssessmentSubsetInventory,
   AssessmentV2,
   AssessmentVCenterV2,
+  EnhancementData,
   InventoryData,
   InventoryV2,
 } from "@openshift-migration-advisor/planner-sdk";
-import type { PdfTextPage } from "@openshift-migration-advisor/shared-components";
+import type {
+  ClusterUserInputs,
+  PdfTextPage,
+} from "@openshift-migration-advisor/shared-components";
 import {
   useCallback,
   useEffect,
@@ -38,6 +42,7 @@ import { reportInventorySourceFromV2 } from "../helpers/groupInventoryFilter";
 import { buildReportRecommendationToolOptions } from "../helpers/reportRecommendationToolOptions";
 import type { ReportScopeCounts } from "../helpers/reportScopeSummary";
 import { sizingWorkloadStamp } from "../helpers/sizingWorkloadStamp";
+import { hasEnhancementContent } from "../manual-environment/mapEnhancementData";
 import {
   type ReportContentTab,
   reportTabFromSearch,
@@ -72,6 +77,11 @@ interface ClusterInventoriesForSort {
   loaded: Record<string, InventoryData>;
 }
 
+interface LoadedEnhancementData {
+  assessmentId: string;
+  data: EnhancementData | null;
+}
+
 interface FilterSelection {
   assessmentId: string | undefined;
   groupId: string;
@@ -87,6 +97,15 @@ export interface ReportPageViewModel2 {
   setActiveReportTab: (newTab: ReportContentTab) => void;
   reportCounts: ReportScopeCounts;
   reportDisplay: ReportDisplay | undefined;
+  /**
+   * Per-cluster inventories for the vCenter cluster details card. Only set at
+   * vCenter and cluster scope; other scopes have no per-cluster data.
+   */
+  inventoryClusters: Record<string, InventoryData> | undefined;
+  /** Cluster settings the user entered by hand; undefined when none are saved. */
+  clusterUserInputs: ClusterUserInputs | undefined;
+  /** False once we know the user hasn't filled in the additional details. */
+  hasAdditionalClusterDetails: boolean | undefined;
   error?: Error;
   title: string;
   missingMetrics: string[];
@@ -141,6 +160,9 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
   const [clusterInventoriesForSort, setClusterInventoriesForSort] = useState<
     ClusterInventoriesForSort | undefined
   >();
+
+  const [loadedEnhancementData, setLoadedEnhancementData] =
+    useState<LoadedEnhancementData>();
 
   const [error, setError] = useState<Error>();
   const [savedSizingDataMap, setSavedSizingDataMap] = useState<
@@ -209,6 +231,46 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
   useEffect(() => {
     void doFetchAssessment();
   }, [doFetchAssessment]);
+
+  useEffect(() => {
+    if (!assessmentId) {
+      return;
+    }
+    let cancelled = false;
+
+    const loadEnhancementData = async (): Promise<void> => {
+      let data: EnhancementData | null = null;
+      try {
+        data = await assessmentsStore.getEnhancementData(assessmentId);
+      } catch {
+        // The report still works without the manually entered details.
+      }
+      if (!cancelled) {
+        setLoadedEnhancementData({ assessmentId, data });
+      }
+    };
+
+    void loadEnhancementData();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [assessmentId, assessmentsStore]);
+
+  const enhancementData =
+    loadedEnhancementData && loadedEnhancementData.assessmentId === assessmentId
+      ? loadedEnhancementData
+      : undefined;
+  const hasAdditionalClusterDetails = enhancementData
+    ? hasEnhancementContent(enhancementData.data)
+    : undefined;
+  const vmEncryptionEnabled =
+    enhancementData?.data?.vsphereCore?.vmEncryptionEnabled;
+  const clusterUserInputs = useMemo(
+    (): ClusterUserInputs | undefined =>
+      hasAdditionalClusterDetails ? { vmEncryptionEnabled } : undefined,
+    [hasAdditionalClusterDetails, vmEncryptionEnabled],
+  );
 
   const groupsInventories =
     assessment?.groupsInventories ?? EMPTY_GROUP_INVENTORIES;
@@ -621,6 +683,28 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
     selectedVCenterId,
   ]);
 
+  const inventoryClusters = useMemo(():
+    Record<string, InventoryData> | undefined => {
+    if (reportDisplay?.scope === "cluster" && selectedClusterId) {
+      return { [selectedClusterId]: reportDisplay.inventory.data };
+    }
+    if (
+      reportDisplay?.scope === "vcenter" &&
+      assessmentId &&
+      clusterInventoriesForSort?.assessmentId === assessmentId &&
+      clusterInventoriesForSort.vcenterId === selectedVCenterId
+    ) {
+      return clusterInventoriesForSort.loaded;
+    }
+    return undefined;
+  }, [
+    assessmentId,
+    clusterInventoriesForSort,
+    reportDisplay,
+    selectedClusterId,
+    selectedVCenterId,
+  ]);
+
   const isDisplayLoading = Boolean(
     !error &&
     ((selectedVCenterId && !activeVCenter) ||
@@ -737,6 +821,9 @@ export const useReportPageViewModel2 = (): ReportPageViewModel2 => {
     setActiveReportTab,
     reportCounts,
     reportDisplay,
+    inventoryClusters,
+    clusterUserInputs,
+    hasAdditionalClusterDetails,
     error,
     missingMetrics,
     filters: {

@@ -40,6 +40,7 @@ const {
       getVcenter: vi.fn(),
       getVcenterCluster: vi.fn(),
       getVcenterClusterAsInventoryV2: vi.fn(),
+      getEnhancementData: vi.fn(),
     },
     mockAssessmentDetails: assessmentDetails,
     mockRouteId: { current: "assessment-1" },
@@ -64,6 +65,8 @@ describe("useReportPageViewModel2", () => {
     mockAssessmentsStore.getVcenter.mockReset();
     mockAssessmentsStore.getVcenterCluster.mockReset();
     mockAssessmentsStore.getVcenterClusterAsInventoryV2.mockReset();
+    mockAssessmentsStore.getEnhancementData.mockReset();
+    mockAssessmentsStore.getEnhancementData.mockResolvedValue(null);
     mockAssessmentsStore.getVcenterCluster.mockImplementation(
       (_assessmentId: string, _vcenterId: string, clusterId: string) => {
         const totals: Record<string, number> = {
@@ -213,6 +216,79 @@ describe("useReportPageViewModel2", () => {
       ).toEqual(["all", "cluster-zulu", "cluster-mid", "cluster-alpha"]);
     });
     expect(mockAssessmentsStore.getVcenterCluster).toHaveBeenCalled();
+  });
+
+  it("exposes per-cluster inventories at vCenter and cluster scope only", async () => {
+    const vcenterInventory = makeInventoryV2({ id: "vc-1" });
+    const clusterInventory = makeInventoryV2({ id: "cluster-alpha" });
+    mockAssessmentDetails.current = new Map([
+      [
+        "assessment-1",
+        makeAssessmentV2({ id: "assessment-1", vcenters: [{ id: "vc-1" }] }),
+      ],
+    ]);
+    mockAssessmentsStore.getVcenter.mockResolvedValue({
+      data: vcenterInventory,
+      clusters: [{ id: "cluster-alpha" }, { id: "cluster-zulu" }],
+    });
+    mockAssessmentsStore.getVcenterClusterAsInventoryV2.mockResolvedValue(
+      clusterInventory,
+    );
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+    expect(result.current.inventoryClusters).toBeUndefined();
+
+    act(() => result.current.filters.onSelectVCenterOption("vc-1"));
+    await waitFor(() => {
+      expect(
+        Object.keys(result.current.inventoryClusters ?? {}).sort(),
+      ).toEqual(["cluster-alpha", "cluster-zulu"]);
+    });
+
+    act(() => result.current.filters.onSelectClusterOption("cluster-alpha"));
+    await waitFor(() => {
+      expect(result.current.inventoryClusters).toEqual({
+        "cluster-alpha": clusterInventory.data,
+      });
+    });
+  });
+
+  it("exposes manually entered cluster inputs once they are saved", async () => {
+    mockAssessmentDetails.current = new Map([
+      ["assessment-1", makeAssessmentV2({ id: "assessment-1" })],
+    ]);
+    mockAssessmentsStore.getEnhancementData.mockResolvedValue({
+      vsphereCore: { vmEncryptionEnabled: true },
+    });
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+    expect(result.current.hasAdditionalClusterDetails).toBeUndefined();
+
+    await waitFor(() => {
+      expect(result.current.hasAdditionalClusterDetails).toBe(true);
+    });
+    expect(mockAssessmentsStore.getEnhancementData).toHaveBeenCalledWith(
+      "assessment-1",
+    );
+    expect(result.current.clusterUserInputs).toEqual({
+      vmEncryptionEnabled: true,
+    });
+  });
+
+  it("reports missing additional details when none are saved or loading fails", async () => {
+    mockAssessmentDetails.current = new Map([
+      ["assessment-1", makeAssessmentV2({ id: "assessment-1" })],
+    ]);
+    mockAssessmentsStore.getEnhancementData.mockRejectedValue(
+      new Error("boom"),
+    );
+
+    const { result } = renderHook(() => useReportPageViewModel2());
+
+    await waitFor(() => {
+      expect(result.current.hasAdditionalClusterDetails).toBe(false);
+    });
+    expect(result.current.clusterUserInputs).toBeUndefined();
   });
 
   it("loads and displays the selected vCenter inventory", async () => {

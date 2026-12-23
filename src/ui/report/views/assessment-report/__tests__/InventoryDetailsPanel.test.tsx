@@ -101,6 +101,13 @@ describe("InventoryDetailsPanel", () => {
     expect(screen.getByTestId("storage-datastore-details")).toBeInTheDocument();
   });
 
+  it("hides cluster details when no per-cluster inventories are available", () => {
+    render(<InventoryDetailsPanel infra={baseInfra} />);
+
+    expect(screen.getByTestId("infra-summary")).toBeInTheDocument();
+    expect(screen.queryByTestId("cluster-details")).toBeNull();
+  });
+
   it("shows empty message when cluster data is missing", () => {
     render(
       <InventoryDetailsPanel

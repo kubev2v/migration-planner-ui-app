@@ -3,6 +3,7 @@ import type {
   InventoryData,
 } from "@openshift-migration-advisor/planner-sdk";
 import {
+  type ClusterUserInputs,
   EsxiHostHardwareDetails,
   InfrastructureSummary,
   StorageDatastoreDetails,
@@ -20,6 +21,7 @@ interface Props {
   clusterFound?: boolean;
   vcenterVersion?: string;
   vcenterId?: string;
+  userInputs?: ClusterUserInputs;
 }
 
 export const InventoryDetailsPanel: React.FC<Props> = ({
@@ -29,6 +31,7 @@ export const InventoryDetailsPanel: React.FC<Props> = ({
   clusterFound = true,
   vcenterVersion,
   vcenterId,
+  userInputs,
 }) => {
   const { infrastructureSummary, clusterDetailRows, selectedClusterDetails } =
     useDashboardViewModel({
@@ -37,6 +40,7 @@ export const InventoryDetailsPanel: React.FC<Props> = ({
       vcenterId,
       clusters,
       isAggregateView,
+      userInputs,
     });
 
   if (!clusterFound && !isAggregateView) {
@@ -56,13 +60,15 @@ export const InventoryDetailsPanel: React.FC<Props> = ({
       <GridItem>
         <InfrastructureSummary summary={infrastructureSummary} />
       </GridItem>
-      <GridItem>
-        <VCenterClusterDetails
-          isAggregateView={isAggregateView}
-          rows={clusterDetailRows}
-          details={selectedClusterDetails}
-        />
-      </GridItem>
+      {clusters ? (
+        <GridItem>
+          <VCenterClusterDetails
+            isAggregateView={isAggregateView}
+            rows={clusterDetailRows}
+            details={selectedClusterDetails}
+          />
+        </GridItem>
+      ) : null}
       <GridItem>
         <EsxiHostHardwareDetails hosts={infra.hosts} />
       </GridItem>

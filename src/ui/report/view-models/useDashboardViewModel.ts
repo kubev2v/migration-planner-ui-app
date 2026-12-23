@@ -8,6 +8,7 @@ import {
   buildInfrastructureSummary,
   type ClusterDetailRow,
   type ClusterDetailsModel,
+  type ClusterUserInputs,
   type InfrastructureSummaryModel,
 } from "@openshift-migration-advisor/shared-components";
 import { useMemo } from "react";
@@ -18,6 +19,8 @@ export interface UseDashboardViewModelParams {
   vcenterId?: string;
   clusters?: { [key: string]: InventoryData };
   isAggregateView: boolean;
+  /** Cluster settings the user entered by hand, shown in the detailed view. */
+  userInputs?: ClusterUserInputs;
 }
 
 export interface DashboardViewModel {
@@ -32,6 +35,7 @@ export const useDashboardViewModel = ({
   vcenterId,
   clusters,
   isAggregateView,
+  userInputs,
 }: UseDashboardViewModelParams): DashboardViewModel => {
   const infrastructureSummary = useMemo(
     () =>
@@ -55,9 +59,9 @@ export const useDashboardViewModel = ({
     }
     const selectedClusterId = Object.keys(clusters)[0];
     return selectedClusterId
-      ? buildClusterDetails(clusters[selectedClusterId])
+      ? buildClusterDetails(clusters[selectedClusterId], userInputs)
       : undefined;
-  }, [isAggregateView, clusters]);
+  }, [isAggregateView, clusters, userInputs]);
 
   return {
     infrastructureSummary,

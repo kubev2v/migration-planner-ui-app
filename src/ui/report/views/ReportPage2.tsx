@@ -1,3 +1,4 @@
+import { css } from "@emotion/css";
 import {
   ChartExportProvider,
   useChartExport,
@@ -46,6 +47,18 @@ import type { ReportContentTab } from "./migration-recommendations/types";
 import { RecommendationsTabContent } from "./RecommendationsTabContent";
 import { ReportFilterBar2 } from "./ReportFilterBar2";
 import { RvtoolsUploadWarning } from "./rvtools/RvtoolsUploadWarning";
+
+const ADDITIONAL_DETAILS_TAB_LABEL = "Additional vCenter cluster details";
+
+const notProvidedIndicatorStyle = css`
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: var(--pf-t--global--spacer--xs);
+  border-radius: 50%;
+  background-color: var(--pf-t--global--color--brand--default);
+  vertical-align: middle;
+`;
 
 const ReportPage2Content: React.FC = () => {
   const vm = useReportPageViewModel2();
@@ -284,7 +297,20 @@ const ReportPage2Content: React.FC = () => {
           />
           <Tab
             eventKey="manual-details"
-            title={<TabTitleText>Manual environment details</TabTitleText>}
+            title={
+              <TabTitleText>
+                {ADDITIONAL_DETAILS_TAB_LABEL}
+                {vm.hasAdditionalClusterDetails === false ? (
+                  <span
+                    className={notProvidedIndicatorStyle}
+                    role="img"
+                    aria-label="Not provided yet"
+                    title="Not provided yet"
+                    data-testid="additional-details-not-provided"
+                  />
+                ) : null}
+              </TabTitleText>
+            }
             tabContentId="assessment-manual-details-panel"
           />
           <Tab
@@ -352,9 +378,11 @@ const ReportPage2Content: React.FC = () => {
                 ) : vm.reportDisplay ? (
                   <InventoryDetailsPanel
                     infra={vm.reportDisplay.inventory.data.infra}
+                    clusters={vm.inventoryClusters}
                     isAggregateView={vm.reportDisplay.scope !== "cluster"}
                     vcenterId={vm.reportDisplay.vcenterId}
                     vcenterVersion={vm.reportDisplay.vcenterVersion}
+                    userInputs={vm.clusterUserInputs}
                   />
                 ) : (
                   <Bullseye>
@@ -372,7 +400,7 @@ const ReportPage2Content: React.FC = () => {
           id="assessment-manual-environment-panel"
           activeKey={vm.activeReportTab}
           hidden={vm.activeReportTab !== "manual-details"}
-          aria-label="Manual environment details"
+          aria-label={ADDITIONAL_DETAILS_TAB_LABEL}
         >
           <TabContentBody>
             <ManualEnvironmentDetailsPanel />

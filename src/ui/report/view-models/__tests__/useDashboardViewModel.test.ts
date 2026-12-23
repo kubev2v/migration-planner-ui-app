@@ -103,6 +103,22 @@ describe("useDashboardViewModel", () => {
       drs: "enabled",
       ha: "disabled",
     });
+    expect(result.current.selectedClusterDetails).not.toHaveProperty(
+      "vmEncryption",
+    );
+  });
+
+  it("passes user inputs to the selected cluster details", () => {
+    const { result } = renderHook(() =>
+      useDashboardViewModel({
+        infra: clusterInventory.infra,
+        clusters: { "cluster-a": clusterInventory },
+        isAggregateView: false,
+        userInputs: { vmEncryptionEnabled: true },
+      }),
+    );
+
+    expect(result.current.selectedClusterDetails?.vmEncryption).toBe("enabled");
   });
 
   it("returns no selected cluster details when clusters are missing or empty", () => {
