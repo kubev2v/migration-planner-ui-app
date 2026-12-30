@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@emotion/css": "^11.13.5",
-    "@hookform/resolvers": "^7.0.24",
+    "@hookform/resolvers": "^7.0.26",
     "@openshift-migration-advisor/ioc": "0.33.1",
     "@openshift-migration-advisor/planner-sdk": "0.37.0-762b9d56c323",
     "@openshift-migration-advisor/shared-components": "0.34.0-4cf237b147ec",
@@ -64,7 +64,7 @@
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "@typescript-eslint/parser": "^8.77.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "@vitest/coverage-v8": "^5.1.2",
     "concurrently": "^10.1.0",
     "css-loader": "^7.1.5",
@@ -92,7 +92,7 @@
     "css-what": "^8.1.0",
     "glob": "^14.0.9",
     "uuid": "^14.0.3",
-    "minimatch": "^11.0.21",
+    "minimatch": "^11.0.22",
     "cross-spawn": "^7.1.2",
     "websocket-driver": "^0.8.3"
   },
